@@ -8,9 +8,9 @@ async def main():
                          deps=Deps(scope=[target]))
 
     print(result.output)
+    for m in result.all_messages():
+        print(m, "\n")
     
-
-
 if __name__=="__main__":
     print(f"target in scope: {target}\n")
     asyncio.run(main())

@@ -16,7 +16,12 @@ model = OpenAIChatModel(
 )
 
 agent = Agent(model, deps_type=Deps, 
-              instructions=["you're a recon AI assistant, use your tools", add_scope],
-              tools=[run_nmap], output_type=NmapReport)
+            instructions=[
+                "You're a recon AI assistant. First find open ports with -sT, "
+                "then run -sCV on only the open ports. "
+                "Don't return the report until every open port has been investigated.",
+                add_scope],
+            tools=[run_nmap],
+            output_type=NmapReport)
 
 
