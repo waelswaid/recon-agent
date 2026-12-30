@@ -1,10 +1,11 @@
 import asyncio
 from pydantic_ai import RunContext
-from schemas import Deps, NmapArgs, HttpArgs
+from schemas import Deps, NmapArgs, HttpArgs, DnsArgs
 import httpx2
 
 
 MAX_BODY=6000
+MAX_DNS=8000
 
 async def run_nmap(ctx: RunContext[Deps], args:NmapArgs) ->str:
     """Run an nmap scan against an in-scope target and return its text output.
@@ -15,7 +16,7 @@ async def run_nmap(ctx: RunContext[Deps], args:NmapArgs) ->str:
     """
 
     if args.target not in ctx.deps.scope:
-        return f"Error: target not in scope"
+        return "error: target not in scope"
     flags=["-T4", "-Pn"]
     # build command
     cmd = ["nmap", *flags, args.scan, "-p", args.ports, args.target]
@@ -33,8 +34,52 @@ async def run_nmap(ctx: RunContext[Deps], args:NmapArgs) ->str:
         await proc.wait()
         return "error: nmap timeout"
     if proc.returncode!=0:
-        return stderr.decode()[-1000:]
+        return f"error: nmap exited with code {proc.returncode}: {stderr.decode()[-1000:]}"
     return stdout.decode()[-8000:]
+
+
+async def dns_lookup(ctx: RunContext[Deps], args: DnsArgs) -> str:
+    """Send one DNS query to an in-scope target's own DNS server and return dig's output.
+
+    Use PTR with the target's IP to learn its domain, then query that domain.
+    AXFR asks for the whole zone; "zone transfer failed" means it was not allowed,
+    so don't retry it. "status: NXDOMAIN" means the name doesn't exist.
+    Output ending in "[truncated]" was cut. "error:" means the query failed,
+    usually because the target runs no DNS server.
+    """
+    if args.target not in ctx.deps.scope:
+        return "error: target not in scope"
+
+    # -r ignores ~/.digrc, -x builds the reverse name for PTR
+    query = ["-x", args.name] if args.type == "PTR" else ["-q", args.name, "-t", args.type]
+    cmd = ["dig", "-r", f"@{args.target}", *query, "+time=3", "+tries=2"]
+    print(f"executing: {cmd}")
+
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE
+        )
+    except FileNotFoundError:
+        return "error: dig is not installed"
+    try:
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=60)
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.wait()
+        return "error: dig timeout"
+
+    out = stdout.decode(errors="replace")
+    if proc.returncode != 0:
+        # dig prints most failures to stdout
+        detail = (out + stderr.decode(errors="replace")).strip()[-1000:]
+        return f"error: dig exited with code {proc.returncode}: {detail}"
+    # dig can exit 0 on a refused transfer
+    if args.type == "AXFR" and "Transfer failed" in out:
+        return f"zone transfer failed\n{out[-1000:]}"
+    if len(out) > MAX_DNS:
+        out = out[:MAX_DNS] + "\n[truncated]"
+    return out
 
 
 def add_scope(ctx: RunContext[Deps]) -> str:
@@ -50,7 +95,7 @@ async def http_client(ctx: RunContext[Deps], args: HttpArgs)->str:
     A body ending in "[truncated]" was cut. "error:" means the request failed.
     """
     if args.target not in ctx.deps.scope:
-        return "Error: target not in scope"
+        return "error: target not in scope"
 
     url=f"{args.scheme}://{args.target}:{args.port}{args.path}"
     headers = {"Host": args.vhost} if args.vhost else {}

@@ -1,5 +1,6 @@
 from dataclasses import dataclass
-from pydantic import BaseModel, field_validator, Field
+from pydantic import BaseModel, field_validator, model_validator, Field
+import ipaddress
 import re
 from typing import Literal
 
@@ -40,11 +41,25 @@ class Port(BaseModel):
     )
 
 
+class DnsRecord(BaseModel):
+    name: str
+    type: str = Field(description="Record type, e.g. A, MX, SRV")
+    value: str
+
+
 class ReconReport(BaseModel):
     target: str
     hostnames: list[str] = Field(
         default_factory=list,
-        description="Hostnames seen in redirects, certificates or pages, e.g. box.htb"
+        description="Hostnames seen in redirects, certificates, DNS answers or pages, e.g. box.htb"
+    )
+    dns: list[DnsRecord] = Field(
+        default_factory=list,
+        description="Useful records returned by the target's DNS server"
+    )
+    zone_transfers: list[str] = Field(
+        default_factory=list,
+        description="Domains whose AXFR succeeded, only if records were returned"
     )
     open_ports: list[Port] = Field(description="Open ports only")
     next_steps: list[str] = Field(
@@ -72,6 +87,31 @@ class NmapArgs(BaseModel):
                 raise ValueError("port out of range")
         return v
 
+
+
+# letters, digits, "-" and "_" only, so a name can't be read as a dig option
+DNS_LABEL = r"[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?"
+
+
+class DnsArgs(BaseModel):
+    target: str = Field(description="IP or host from the scope list; used as the DNS server")
+    name: str = Field(
+        max_length=253,
+        description="Name to look up, e.g. box.htb or _ldap._tcp.dc._msdcs.box.htb. "
+                    "For PTR, an IP address"
+    )
+    type: Literal["A", "AAAA", "CNAME", "NS", "MX", "TXT", "SOA", "SRV", "PTR", "AXFR"] = "A"
+
+    @model_validator(mode="after")
+    def check_name(self):
+        if self.type == "PTR":
+            try:
+                ipaddress.ip_address(self.name)
+            except ValueError:
+                raise ValueError("for PTR, name must be an IP address")
+        elif not re.fullmatch(rf"{DNS_LABEL}(\.{DNS_LABEL})*\.?", self.name):
+            raise ValueError("name must look like box.htb or _ldap._tcp.box.htb")
+        return self
 
 
 class HttpArgs(BaseModel):
