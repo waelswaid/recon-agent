@@ -1,8 +1,8 @@
 import asyncio
 from pydantic_ai import RunContext
-from schemas import Deps, NmapArgs, HttpArgs, DnsArgs
+from schemas import Deps, NmapArgs, HttpArgs, DnsArgs, DirArgs
 import httpx2
-
+from pathlib import Path
 
 MAX_BODY=6000
 MAX_DNS=8000
@@ -102,14 +102,13 @@ async def http_client(ctx: RunContext[Deps], args: HttpArgs)->str:
     extensions = {"sni_hostname": args.vhost} if args.vhost else {}
 
     try:
-        async with httpx2.AsyncClient(
-            verify=False,
+        async with httpx2.AsyncClient( #async http client object 
+            verify=False,#skip tls checks
             follow_redirects=False,
             timeout=10,
-            trust_env=False
+            trust_env=False#ignore env variables such as HTTP_PROXY
         ) as client:
-            # hands response before body is downloaded
-            async with client.stream(
+            async with client.stream(#fires request
                 args.method, url, headers=headers, extensions=extensions
             )as r:
                 # download response piece by piece stop at 6kB
@@ -128,3 +127,36 @@ async def http_client(ctx: RunContext[Deps], args: HttpArgs)->str:
         text += "\n[truncated]"
     return f"{r.status_code} {r.reason_phrase}\n{head}\n\n{text}"
 
+
+WORDLIST = Path(__file__).parent / "wordlists" / "DirBuster_small.txt"
+async def enum_dir(ctx: RunContext[Deps], args: DirArgs)->str:
+    """Brute-force directories on an in-scope web port and return the paths found.
+
+Run it once per open web port. If the error says the server returns a status
+code for non existing urls, retry with exclude_length set to the Length shown.
+"""
+
+    if args.target not in ctx.deps.scope:
+        return "error: target out of scope"
+
+    url = f"{args.scheme}://{args.target}:{args.port}/"
+    cmd = ["gobuster", "dir", "-u", url, "-w", str(WORDLIST), "-k", "-q", "--no-progress"]
+
+    if args.exclude_length is not None:
+        cmd += ["--exclude-length", str(args.exclude_length)]
+
+    print(f"executing: {cmd}")
+    proc=await asyncio.create_subprocess_exec(
+        *cmd,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE
+    )
+    try:
+        stdout,stderr=await asyncio.wait_for(proc.communicate(), timeout=3000)
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.wait()
+        return "error: gobuster timed out"
+    if proc.returncode!=0:
+        return f"error: gobuster exited with code {proc.returncode}: {stderr.decode()[-1000:]}"
+    return stdout.decode()[-8000:]

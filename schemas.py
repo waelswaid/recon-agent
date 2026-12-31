@@ -4,6 +4,8 @@ import ipaddress
 import re
 from typing import Literal
 
+
+
 @dataclass
 class Deps:
     scope: list[str]
@@ -122,7 +124,13 @@ class HttpArgs(BaseModel):
     path: str = Field(default="/", pattern=r"^/", description="Path and query, e.g. /robots.txt")
     vhost: str | None = Field(default=None, description="Host header to send, e.g. box.htb from a redirect")
 
-
-
-
+#gobuster dir -u <url> -w <wordlist> -t <threads> -x <extensions>
+class DirArgs(BaseModel):
+    target: str = Field(description="IP or host from scope list")
+    port: int=Field(ge=1,le=65535)
+    scheme: Literal["http", "https"] = "http"
+    exclude_length: int | None = Field(
+        default=None, ge=0,
+        description="Only set this after a wildcard error: the Length shown in that error"
+                                        )
     

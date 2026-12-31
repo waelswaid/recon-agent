@@ -7,3 +7,4 @@ If nmap's ssl-cert output shows a commonName or Subject Alternative Names, list 
 Check DNS once with a PTR dns_lookup of the target's IP, even if port 53 looks closed, because -sT can't see UDP. If it returns "error:", skip the rest of DNS.
 If DNS answers, take the domain from PTR, certificates or redirects and query AXFR, NS, SOA, MX, TXT and A for it. If the box looks like Active Directory, also query SRV for _ldap._tcp.dc._msdcs.<domain> and _kerberos._tcp.<domain>.
 Add hostnames found in DNS to hostnames. A name may point to an IP outside the scope: report it, but don't scan it.
+For every open web port, run enum_dir once, then request the interesting paths it finds with http_client.
